@@ -16,31 +16,20 @@ import "net/netip"
 
 // SourceUser returns the authenticated username of the client that owns the
 // given VPN source address (the inner tunnel IP seen on routed connections), and
-// whether such a client was found. Safe to call concurrently.
+// whether such a client was found. Safe to call concurrently. Since upstream
+// 541f0c2 the route registry keeps each route's username and
+// AuthenticatedUsername reads it; SourceUser is that lookup under the name the
+// node already calls, so the fork no longer resolves it on its own.
 func (s *Server) SourceUser(address netip.Addr) (string, bool) {
-	if s == nil || s.routes == nil {
+	if s == nil || s.routes == nil || !address.IsValid() {
 		return "", false
 	}
-	return s.routes.usernameOf(address)
+	username := s.AuthenticatedUsername(address)
+	return username, username != ""
 }
 
-// usernameOf resolves a VPN source address to its owning session's authenticated
-// username under the registry's read lock.
-func (r *peerRouteRegistry) usernameOf(address netip.Addr) (string, bool) {
-	if !address.IsValid() {
-		return "", false
-	}
-	r.access.RLock()
-	defer r.access.RUnlock()
-	route, ok := r.routes[address]
-	if !ok || route.session == nil {
-		return "", false
-	}
-	return route.session.loadNXUsername()
-}
-
-// storeNXUsername records the authenticated username on the peer session.
-// Called from tlsServerSession.lockAuthenticatedUsername.
+// storeNXUsername records the authenticated username on the peer session, for
+// DisconnectUsers. Called from tlsServerSession.lockAuthenticatedUsername.
 func (s *tlsPeerSession) storeNXUsername(username string) {
 	u := username
 	s.nxUsername.Store(&u)
